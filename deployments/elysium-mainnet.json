@@ -1,0 +1,72 @@
+{
+  "network": "elysium-mainnet",
+  "chainId": 99901,
+  "contract": "ElyLock",
+  "address": "0x97c850a9f8a02BC248f9d986F6840Ca0df51Dfc7",
+  "deployer": "0xCdD682Dab5EE89a245A71D6a6D5b5193706Fb019",
+  "constructorArgs": {
+    "_feeRecipient": "0xCdD682Dab5EE89a245A71D6a6D5b5193706Fb019",
+    "abiEncoded": "000000000000000000000000cdd682dab5ee89a245a71d6a6d5b5193706fb019"
+  },
+  "deployTx": "0xe73b6321ff959cccf80f8b2f1f0eb5bf73331ef8dd7078a5f4bdcd64fea7f4ee",
+  "deployBlock": 3630102,
+  "deployTimestamp": "2026-11-10T01:03:26Z",
+  "deployerNonce": 0,
+  "gasUsed": 1759017,
+  "effectiveGasPrice": "510650000",
+  "deployedVia": "Remix (Injected Provider - MetaMask)",
+  "compiler": {
+    "solc": "0.8.20+commit.a1b79de6",
+    "evmVersion": "paris",
+    "optimizer": {
+      "enabled": true,
+      "runs": 200
+    },
+    "openzeppelin": "5.0.2"
+  },
+  "sources": {
+    "ElyLock.sol": "sha256:e9eff0a1c97746aa10f480ceeaa6d16a8d0ca580f214430ec1a972f46cbb96ae",
+    "ElyLock.remix.sol": "sha256:8f819d0d4bf691b2d3e5499f52e1040e216319408358a1440119e0e9ae235a56",
+    "ElyLock.flat.sol": "sha256:a60e10db73fd96b02b026046e6d6ffe94905d088ee4e7fd3a233ea2d48c3557e"
+  },
+  "checks": {
+    "checkDeploy": "PASS — runtime bytecode matches local build (7391 bytes, metadata ignored); owner/feeRecipient = deployer; lockFee 0.001 HYPE; MAX_FEE 1 HYPE; lockCount 0",
+    "checkedAt": "2026-11-10",
+    "note": "After the ownership transfer: owner() and feeRecipient() = 0x52a274E21cc3B9b77507Bd2644b1315459F73318. Deployer sent exactly 3 txs (deploy, setFeeRecipient, transferOwnership)."
+  },
+  "explorer": {
+    "address": "https://elysium.kinetiq.xyz/address/0x97c850a9f8a02BC248f9d986F6840Ca0df51Dfc7",
+    "deployTx": "https://elysium.kinetiq.xyz/tx/0xe73b6321ff959cccf80f8b2f1f0eb5bf73331ef8dd7078a5f4bdcd64fea7f4ee",
+    "code": "https://elysium.kinetiq.xyz/address/0x97c850a9f8a02BC248f9d986F6840Ca0df51Dfc7?tab=contract"
+  },
+  "sourceVerified": {
+    "status": "Pass - Verified (full match: creation bytecode incl. metadata reproduced exactly)",
+    "method": "Etherscan-compatible API (POST /api?module=contract&action=verifysourcecode, codeformat=solidity-standard-json-input)",
+    "standardInput": "deployments/ElyLock.standard-input.json",
+    "note": "Remix source had CRLF line endings (clipboard paste); the standard input reproduces that exactly. ElyLock.flat.sol would only give a partial match.",
+    "verifiedAt": "2026-11-10"
+  },
+  "ownershipTransferredTo": {
+    "address": "0x52a274E21cc3B9b77507Bd2644b1315459F73318",
+    "steps": [
+      {
+        "fn": "setFeeRecipient",
+        "tx": "0x3b8dd16552249a6cb80fc9c10757b87791d8aaa0ca57f3942aa219c07b65f71c",
+        "block": 3644533,
+        "timestamp": "2026-11-10T01:27:29Z",
+        "from": "0xCdD682Dab5EE89a245A71D6a6D5b5193706Fb019",
+        "nonce": 1
+      },
+      {
+        "fn": "transferOwnership",
+        "tx": "0xcd010f06b80bdcac6bb83ab893a6bb225d7a4acb18d6a71034ecca78801640c5",
+        "block": 3647041,
+        "timestamp": "2026-11-10T01:31:41Z",
+        "from": "0xCdD682Dab5EE89a245A71D6a6D5b5193706Fb019",
+        "nonce": 2
+      }
+    ]
+  },
+  "currentOwner": "0x52a274E21cc3B9b77507Bd2644b1315459F73318",
+  "currentFeeRecipient": "0x52a274E21cc3B9b77507Bd2644b1315459F73318"
+}

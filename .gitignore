@@ -1,0 +1,17 @@
+# Dependencies and build output
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Environment files (only the template is tracked)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Tool caches
+.hardhat/
+.wrangler/
+contracts-test/artifacts/
+contracts-test/cache/

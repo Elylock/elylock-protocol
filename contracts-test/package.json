@@ -1,0 +1,22 @@
+{
+  "name": "elylock-contracts-test",
+  "private": true,
+  "version": "0.0.1",
+  "description": "Isolated compile + test harness for src/contract/VestingContract.sol. Not part of the app build.",
+  "scripts": {
+    "sync": "node scripts/sync.cjs",
+    "compile": "npm run sync && hardhat compile",
+    "test": "npm run sync && hardhat test",
+    "abi": "node scripts/write-abi.cjs"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-chai-matchers": "^2.0.8",
+    "@nomicfoundation/hardhat-ethers": "^3.0.8",
+    "@nomicfoundation/hardhat-network-helpers": "^1.0.12",
+    "@nomicfoundation/hardhat-verify": "^2.1.4",
+    "@openzeppelin/contracts": "5.0.2",
+    "chai": "^4.5.0",
+    "ethers": "^6.13.5",
+    "hardhat": "^2.22.19"
+  }
+}

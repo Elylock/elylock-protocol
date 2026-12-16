@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            contracts-test/package-lock.json
+      - name: Verify protected files
+        run: sha256sum --check --quiet docs/integrity-manifest.sha256
+      - run: npm ci
+      - run: npm ci --prefix contracts-test
+      - name: Compile ElyLock and compare bytecode
+        run: npm run check:contract
+      - name: ElyLock tests
+        run: npm run test:contract
+      - name: VestingContract tests
+        run: npm --prefix contracts-test test
+
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      # Reads public chain data to render social cards. If the RPC is unreachable the step is skipped and the build continues.
+      - run: npm run build

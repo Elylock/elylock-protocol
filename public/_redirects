@@ -1,0 +1,4 @@
+/deploy.html  /  301
+/deploy       /  301
+/deploy/*     /  301
+/*            /index.html   200

@@ -1,0 +1,6 @@
+# Keep exact bytes (LF) on every OS: contract sources/artifacts are hash- and bytecode-checked.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary

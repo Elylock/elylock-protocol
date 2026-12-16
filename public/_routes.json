@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "include": ["/*"],
+  "exclude": ["/og/elylock-x.png", "/og/locks/*", "/assets/*", "/brand/*", "/fonts/*", "/favicon.ico"]
+}

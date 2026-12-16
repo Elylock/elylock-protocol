@@ -1,0 +1,10 @@
+// Writes the compiled ABI to ../src/contract/VestingContract.abi.json and prints size info.
+const fs = require('fs'), path = require('path')
+const art = require('../artifacts/contracts/VestingContract.sol/VestingContract.json')
+const out = path.resolve(__dirname, '../../src/contract/VestingContract.abi.json')
+fs.writeFileSync(out, JSON.stringify(art.abi, null, 2) + '\n')
+const ctor = art.abi.find((e) => e.type === 'constructor')
+console.log('ABI entries:', art.abi.length)
+console.log('constructor(' + ctor.inputs.map((i) => `${i.type} ${i.name}`).join(', ') + ')')
+console.log('creation bytecode bytes:', (art.bytecode.length - 2) / 2)
+console.log('runtime bytecode bytes :', (art.deployedBytecode.length - 2) / 2, '(EIP-170 limit 24576)')

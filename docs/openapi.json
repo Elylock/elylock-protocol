@@ -1,0 +1,324 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "ELYLOCK Public API",
+    "version": "1.0.0",
+    "summary": "Read-only, keyless data for every token lock on Elysium (chain 99901).",
+    "description": "Free, read-only JSON API over the ELYLOCK locker contract. No API key. CORS is open (`*`).\n\nConventions:\n- Token amounts and supplies are **strings** (raw integer units) with an exact decimal `amountFormatted` alongside.\n- Addresses are EIP-55 checksummed. Inputs accept lowercase or checksummed addresses.\n- Times are objects `{ unix, iso }`.\n- Lock ids start at 0, as in the contract.\n- Errors are `{ \"error\": { \"code\", \"message\" } }`.\n- Responses carry `ETag` and `Cache-Control`. Lists and stats refresh every 30 s; settled (unlocked or burned) locks are cached for an hour.\n- Light rate limit: 120 requests per minute per IP (per edge location). Exceeding it returns 429 with `Retry-After`.",
+    "contact": { "name": "ELYLOCK", "url": "https://elylock.com/developers" },
+    "license": { "name": "Data is public on-chain", "identifier": "CC0-1.0" }
+  },
+  "servers": [{ "url": "https://elylock.com/api/v1" }],
+  "tags": [
+    { "name": "Protocol" },
+    { "name": "Locks" },
+    { "name": "Tokens" },
+    { "name": "Owners" }
+  ],
+  "paths": {
+    "/stats": {
+      "get": {
+        "tags": ["Protocol"],
+        "operationId": "getStats",
+        "summary": "Protocol totals",
+        "responses": {
+          "200": { "description": "Totals", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StatsResponse" } } } },
+          "503": { "$ref": "#/components/responses/Upstream" }
+        }
+      }
+    },
+    "/locks": {
+      "get": {
+        "tags": ["Locks"],
+        "operationId": "listLocks",
+        "summary": "List locks, newest first",
+        "parameters": [
+          { "$ref": "#/components/parameters/status" },
+          { "name": "token", "in": "query", "description": "Only locks of this token.", "schema": { "$ref": "#/components/schemas/Address" } },
+          { "name": "owner", "in": "query", "description": "Only locks created by this wallet.", "schema": { "$ref": "#/components/schemas/Address" } },
+          { "$ref": "#/components/parameters/page" },
+          { "$ref": "#/components/parameters/limit" }
+        ],
+        "responses": {
+          "200": { "description": "A page of locks", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LockList" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "503": { "$ref": "#/components/responses/Upstream" }
+        }
+      }
+    },
+    "/locks/{id}": {
+      "get": {
+        "tags": ["Locks"],
+        "operationId": "getLock",
+        "summary": "One lock",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 0 } }],
+        "responses": {
+          "200": {
+            "description": "The lock",
+            "content": { "application/json": { "schema": { "type": "object", "required": ["data", "meta"], "properties": { "data": { "$ref": "#/components/schemas/Lock" }, "meta": { "$ref": "#/components/schemas/Meta" } } } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "503": { "$ref": "#/components/responses/Upstream" }
+        }
+      }
+    },
+    "/tokens/{address}": {
+      "get": {
+        "tags": ["Tokens"],
+        "operationId": "getToken",
+        "summary": "Token metadata, locked and burned share, and its locks",
+        "parameters": [
+          { "name": "address", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Address" } },
+          { "$ref": "#/components/parameters/status" },
+          { "$ref": "#/components/parameters/page" },
+          { "$ref": "#/components/parameters/limit" }
+        ],
+        "responses": {
+          "200": { "description": "Token", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TokenResponse" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "503": { "$ref": "#/components/responses/Upstream" }
+        }
+      }
+    },
+    "/owners/{address}/locks": {
+      "get": {
+        "tags": ["Owners"],
+        "operationId": "listOwnerLocks",
+        "summary": "Locks created by a wallet, newest first",
+        "parameters": [
+          { "name": "address", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Address" } },
+          { "$ref": "#/components/parameters/status" },
+          { "$ref": "#/components/parameters/page" },
+          { "$ref": "#/components/parameters/limit" }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of locks",
+            "content": {
+              "application/json": {
+                "schema": { "allOf": [{ "$ref": "#/components/schemas/LockList" }, { "type": "object", "properties": { "owner": { "$ref": "#/components/schemas/Address" } } }] }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "503": { "$ref": "#/components/responses/Upstream" }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "tags": ["Protocol"],
+        "operationId": "getHealth",
+        "summary": "RPC status and latest block",
+        "responses": {
+          "200": { "description": "At least one RPC answers", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Health" } } } },
+          "503": { "description": "Every RPC is down", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Health" } } } }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "status": {
+        "name": "status",
+        "in": "query",
+        "description": "Filter by status (case-insensitive). `active` = locked + claimable.",
+        "schema": { "type": "string", "enum": ["locked", "claimable", "unlocked", "burned", "active"] }
+      },
+      "page": { "name": "page", "in": "query", "schema": { "type": "integer", "minimum": 1, "default": 1 } },
+      "limit": { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 20 } }
+    },
+    "responses": {
+      "BadRequest": { "description": "Invalid address, id or query parameter", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "NotFound": { "description": "Lock or token not found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "Upstream": { "description": "Elysium RPC unreachable", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+    },
+    "schemas": {
+      "Address": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$", "examples": ["0x52a274E21cc3B9b77507Bd2644b1315459F73318"] },
+      "UintString": { "type": "string", "pattern": "^[0-9]+$", "description": "Unsigned integer in raw token units, as a string." },
+      "DecimalString": { "type": ["string", "null"], "description": "Exact decimal string, no thousands separators. null when decimals are unknown." },
+      "PercentString": { "type": ["string", "null"], "description": "Percent with up to 4 decimals, e.g. \"12.5\". null when total supply is unknown." },
+      "Time": {
+        "type": ["object", "null"],
+        "required": ["unix", "iso"],
+        "properties": { "unix": { "type": "integer" }, "iso": { "type": ["string", "null"], "format": "date-time" } }
+      },
+      "Status": { "type": "string", "enum": ["LOCKED", "CLAIMABLE", "UNLOCKED", "BURNED"], "description": "Same rules as getLockStatus() in the contract. CLAIMABLE = unlock time passed, not yet withdrawn." },
+      "TokenRef": {
+        "type": "object",
+        "required": ["address", "name", "symbol", "decimals", "logo"],
+        "properties": {
+          "address": { "$ref": "#/components/schemas/Address" },
+          "name": { "type": ["string", "null"] },
+          "symbol": { "type": ["string", "null"] },
+          "decimals": { "type": ["integer", "null"] },
+          "logo": { "type": "string", "format": "uri", "description": "Image URL. Returns 204 No Content when no logo is known." }
+        }
+      },
+      "Lock": {
+        "type": "object",
+        "required": ["id", "chainId", "token", "owner", "amount", "amountFormatted", "percentOfSupply", "lockedAt", "unlockTime", "status", "label", "proofUrl", "ogImage", "explorerUrl"],
+        "properties": {
+          "id": { "type": "integer", "minimum": 0 },
+          "chainId": { "type": "integer", "const": 99901 },
+          "token": { "$ref": "#/components/schemas/TokenRef" },
+          "owner": { "$ref": "#/components/schemas/Address" },
+          "amount": { "$ref": "#/components/schemas/UintString" },
+          "amountFormatted": { "$ref": "#/components/schemas/DecimalString" },
+          "percentOfSupply": { "$ref": "#/components/schemas/PercentString" },
+          "lockedAt": { "$ref": "#/components/schemas/Time", "description": "Block time of the LockCreated event." },
+          "unlockTime": { "$ref": "#/components/schemas/Time" },
+          "status": { "$ref": "#/components/schemas/Status" },
+          "label": { "type": "string", "description": "Owner-supplied label; control and bidi-override characters removed." },
+          "proofUrl": { "type": "string", "format": "uri" },
+          "ogImage": { "type": "string", "format": "uri", "description": "1200x630 PNG share card." },
+          "explorerUrl": { "type": "string", "format": "uri", "description": "LockCreated transaction on the Elysium explorer." }
+        }
+      },
+      "Meta": {
+        "type": "object",
+        "properties": {
+          "chainId": { "type": "integer" },
+          "contract": { "$ref": "#/components/schemas/Address" },
+          "blockNumber": { "$ref": "#/components/schemas/UintString" },
+          "updatedAt": { "type": "string", "format": "date-time" },
+          "stale": { "type": "boolean", "description": "true when every RPC failed and a cached copy (≤ 1 h old) is served." }
+        }
+      },
+      "Pagination": {
+        "type": "object",
+        "properties": {
+          "page": { "type": "integer" },
+          "limit": { "type": "integer" },
+          "total": { "type": "integer" },
+          "totalPages": { "type": "integer" },
+          "hasMore": { "type": "boolean" }
+        }
+      },
+      "LockList": {
+        "type": "object",
+        "required": ["data", "pagination", "meta"],
+        "properties": {
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/Lock" } },
+          "pagination": { "$ref": "#/components/schemas/Pagination" },
+          "meta": { "$ref": "#/components/schemas/Meta" }
+        }
+      },
+      "Amount": {
+        "type": "object",
+        "properties": {
+          "amount": { "$ref": "#/components/schemas/UintString" },
+          "amountFormatted": { "$ref": "#/components/schemas/DecimalString" },
+          "percentOfSupply": { "$ref": "#/components/schemas/PercentString" }
+        }
+      },
+      "TokenResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "allOf": [
+              { "$ref": "#/components/schemas/TokenRef" },
+              {
+                "type": "object",
+                "properties": {
+                  "chainId": { "type": "integer" },
+                  "totalSupply": { "type": ["string", "null"] },
+                  "totalSupplyFormatted": { "$ref": "#/components/schemas/DecimalString" },
+                  "locked": { "$ref": "#/components/schemas/Amount", "description": "Sum of active (locked + claimable) locks." },
+                  "burned": { "$ref": "#/components/schemas/Amount", "description": "Sum of locks burned through ELYLOCK." },
+                  "lockCount": {
+                    "type": "object",
+                    "properties": {
+                      "total": { "type": "integer" },
+                      "active": { "type": "integer" },
+                      "locked": { "type": "integer" },
+                      "claimable": { "type": "integer" },
+                      "unlocked": { "type": "integer" },
+                      "burned": { "type": "integer" }
+                    }
+                  },
+                  "nextUnlock": {
+                    "type": ["object", "null"],
+                    "properties": { "lockId": { "type": "integer" }, "unix": { "type": "integer" }, "iso": { "type": "string", "format": "date-time" } }
+                  },
+                  "tokenPageUrl": { "type": "string", "format": "uri" },
+                  "explorerUrl": { "type": "string", "format": "uri" },
+                  "locks": { "type": "array", "items": { "$ref": "#/components/schemas/Lock" } }
+                }
+              }
+            ]
+          },
+          "pagination": { "$ref": "#/components/schemas/Pagination" },
+          "meta": { "$ref": "#/components/schemas/Meta" }
+        }
+      },
+      "StatsResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "totalLocks": { "type": "integer" },
+              "activeLocks": { "type": "integer" },
+              "lockedLocks": { "type": "integer" },
+              "claimableLocks": { "type": "integer" },
+              "unlockedLocks": { "type": "integer" },
+              "burnedLocks": { "type": "integer" },
+              "uniqueTokens": { "type": "integer" },
+              "tokensWithActiveLocks": { "type": "integer" },
+              "uniqueOwners": { "type": "integer" },
+              "fee": {
+                "type": "object",
+                "properties": { "amount": { "$ref": "#/components/schemas/UintString" }, "amountFormatted": { "type": "string" }, "symbol": { "type": "string" }, "decimals": { "type": "integer" } }
+              },
+              "feeRecipient": { "$ref": "#/components/schemas/Address" },
+              "contract": { "$ref": "#/components/schemas/Address" },
+              "chainId": { "type": "integer" },
+              "explorer": { "type": "string", "format": "uri" },
+              "site": { "type": "string", "format": "uri" }
+            }
+          },
+          "meta": { "$ref": "#/components/schemas/Meta" }
+        }
+      },
+      "Health": {
+        "type": "object",
+        "properties": {
+          "status": { "type": "string", "enum": ["ok", "degraded", "down"] },
+          "chainId": { "type": "integer" },
+          "contract": { "$ref": "#/components/schemas/Address" },
+          "latestBlock": { "type": ["string", "null"] },
+          "latestBlockTime": { "$ref": "#/components/schemas/Time" },
+          "rpcs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": { "url": { "type": "string" }, "ok": { "type": "boolean" }, "latencyMs": { "type": "integer" }, "blockNumber": { "type": ["string", "null"] } }
+            }
+          },
+          "apiVersion": { "type": "string" },
+          "time": { "type": "string", "format": "date-time" }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": ["code", "message"],
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": ["INVALID_ADDRESS", "INVALID_ID", "INVALID_PARAMETER", "LOCK_NOT_FOUND", "TOKEN_NOT_FOUND", "NOT_FOUND", "METHOD_NOT_ALLOWED", "RATE_LIMITED", "UPSTREAM_UNAVAILABLE", "INTERNAL_ERROR"]
+              },
+              "message": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}
