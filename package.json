@@ -14,7 +14,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -b",
     "compile:contract": "node scripts/compile.mjs && node scripts/make-remix.mjs",
-    "test:contract": "hardhat test test/ElyLock.test.cjs",
+    "test:contract": "hardhat test test/ElyLock.test.cjs test/Funding.test.cjs",
     "flatten:contract": "hardhat flatten src/contract/ElyLock.sol > src/contract/ElyLock.flat.sol",
     "check:contract": "hardhat compile && node scripts/check-opcodes.mjs src/contract/ElyLock.bytecode.txt src/contract/ElyLock.runtime.txt && node scripts/verify-flat.mjs",
     "test:xss": "node scripts/test-proof-xss.ts",
@@ -24,7 +24,10 @@
     "test": "npm run test:fee && npm run test:api && npm run test:xss && npm run test:cert"
   },
   "dependencies": {
+    "@privy-io/react-auth": "3.53.1",
     "@resvg/resvg-wasm": "^2.6.2",
+    "@spicenet-io/spiceflow-core": "0.10.3",
+    "@spicenet-io/spiceflow-ui": "5.0.6",
     "@tanstack/react-query": "^5.59.0",
     "connectkit": "^1.9.0",
     "qrcode": "^1.5.4",
@@ -55,5 +58,18 @@
     "tailwindcss": "^3.4.15",
     "typescript": "~5.6.3",
     "vite": "^5.4.11"
+  },
+  "overrides": {
+    "@tanstack/react-virtual": "3.13.24",
+    "@tanstack/virtual-core": "3.14.0",
+    "permissionless": {
+      "ox": "0.14.63"
+    },
+    "@reown/appkit-wallet@1.8.19": {
+      "zod": "4.6.7"
+    },
+    "@reown/appkit@1.8.19": {
+      "semver": "7.8.6"
+    }
   }
 }
