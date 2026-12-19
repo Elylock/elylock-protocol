@@ -354,8 +354,11 @@ function Payment({ order, original, embedded, owner, onStart, onProof, onBusy, o
   }
 
   const quoteError = fees.error || quote.quoteError || flow.capability?.reason
-  const costError = quoteError && /parent posting/i.test(quoteError)
-    ? 'Spice Flow cannot quote Elysium network fees right now. Funding is unavailable until a fresh quote succeeds.' : quoteError
+  let costError = quoteError
+  if (quoteError && /parent posting/i.test(quoteError))
+    costError = 'Spice Flow cannot quote Elysium network fees right now. Come back later for a fresh quote.'
+  if (quoteError && /no exact-output venue supports chain 99901/i.test(quoteError))
+    costError = `Spice Flow cannot buy gas on Elysium. Keep ${formatEther(order.fee)} HYPE plus gas in your connected wallet and review funding again.`
   const error = problem || costError || (required > 0n && liquidity.isError ? 'Cannot verify Elysium liquidity.' :
     liquidity.data !== undefined && liquidity.data < required ? 'Not enough USDC available on this route.' :
     flow.amount.isInsufficientBalance ? 'Not enough ' + source.symbol + ' for funding and fees.' : null)
