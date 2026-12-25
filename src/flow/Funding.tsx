@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { PrivyProvider, getEmbeddedConnectedWallet, useCreateWallet, useLoginWithSiwe, usePrivy, useWallets } from '@privy-io/react-auth'
-import { getChainMeta, getTokenByAddress, getTokensForChain, requireViemChain } from '@spicenet-io/spiceflow-core'
+import { getChainMeta, getTokenByAddress, requireViemChain } from '@spicenet-io/spiceflow-core'
 import { SpiceFlowProvider, assetPositionId, relayerService, useSpiceActionActivity, useSpiceSupply,
   type AcceptedActionStatus, type Asset, type BuildActionCallsContext } from '@spicenet-io/spiceflow-ui'
 import { useQuery } from '@tanstack/react-query'
@@ -9,15 +9,20 @@ import { useAccount, usePublicClient, useSignMessage } from 'wagmi'
 import { elysium, explorerTx } from '../config/chain'
 import { ELYLOCK_ABI, ELYLOCK_CONTRACT_ADDRESS as locker } from '../contract/config'
 import { formatUtc, nowSec, shortAddr } from '../lib/format'
-import { lockCalls, lockId, originalOrder, recoveryKey, verifyDelivery, type LockOrder } from './lock'
-import endpoints from './rpc.json'
+import { lockCalls, lockId, originalOrder, previousLock, recoveryKey, verifyDelivery, type LockOrder } from './lock'
 
 const api = 'https://tx-submission-api.spicenet.io'
-const rpc: Record<number, string> = endpoints
 const ids = [1, 42161, 8453, 56, 137, 143, 4114, 4663, elysium.id]
-const chains = ids.map(id => ({ ...requireViemChain(id), rpcUrls: { default: { http: [rpc[id]] } } }))
+const chains = ids.map(id => id === elysium.id ? elysium : requireViemChain(id))
+const rpc = Object.fromEntries(chains.map(chain => [chain.id, chain.rpcUrls.default.http[0]]))
+// An exact-output ETH swap can leave unused WETH in the funding wallet.
+const wrappedEth = [
+  { chainId: 1, address: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2' },
+  { chainId: 42161, address: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1' },
+  { chainId: 8453, address: '0x4200000000000000000000000000000000000006' },
+].map(t => ({ ...t, address: t.address as Address, symbol: 'WETH', decimals: 18 }))
 const network = (id: number) => id === 56 ? 'BNB Chain' : id === 4663 ? 'Robinhood Chain' : getChainMeta(id)?.displayName
-const destination = getTokensForChain(elysium.id).find(t => t.symbol === 'USDC')!
+const destination = getTokenByAddress('0xb47c4C8F73F009CC0C0d3f92B388d13E293F0B65', elysium.id)!
 const usdc = { address: destination.address as Address, decimals: destination.decimals, symbol: destination.symbol, chainId: elysium.id }
 const same = (a?: string | null, b?: string | null) => !!a && a.toLowerCase() === b?.toLowerCase()
 const units = (n: bigint, asset: { symbol: string; decimals: number } = usdc) => formatUnits(n, asset.decimals) + ' ' + asset.symbol
@@ -93,7 +98,7 @@ function Account(props: Props) {
       return <p role="status">Opening your Spice Flow wallet…</p>
     return (
       <SpiceFlowProvider provider="privy" network="mainnet" mode="7702" apiUrl={api} appName="ElyLock"
-        nativeChainId={elysium.id} supportedChainIds={ids} rpcOverrides={rpc} additionalSourceTokens={extra}>
+        nativeChainId={elysium.id} supportedChainIds={ids} rpcOverrides={rpc} additionalSourceTokens={[...wrappedEth, ...extra]}>
         <Actions {...props} key={embedded.address} embedded={embedded.address as Address}
           addToken={(chainId, address) => setExtra([{ chainId, address }])} />
       </SpiceFlowProvider>
@@ -117,6 +122,8 @@ function Account(props: Props) {
 
 type Checkout = Props & { embedded: Address; addToken: (id: number, token: Address) => void }
 
+const recoveryStatus = (id: string) => relayerService.getIntentRecoveryStatus(id, 0)
+
 function Actions(props: Checkout) {
   const { embedded, owner, order, onClose } = props
   const activity = useSpiceActionActivity(embedded)
@@ -124,10 +131,21 @@ function Actions(props: Checkout) {
   // Keep the controller mounted while its own action progresses, including after delivery.
   const matches = activity.actions.filter(a => a.externalExecution?.recoveryKey.startsWith('elylock-')
     && same(a.externalExecution.executor, owner) && same(a.user, embedded))
-  const prior = matches.find(a => selected ? a.actionId === selected : order && a.externalExecution?.recoveryKey === recoveryKey(order))
   const [started, setStarted] = useState(false)
-  if (!started && !activity.updatedAt && !activity.error) return <p role="status">Checking previous funding…</p>
-  if (!started && activity.error) return <p role="alert">Could not check your previous funding. Please wait before paying.</p>
+  const key = order ? recoveryKey(order) : ''
+  const earlier = matches.filter(a => a.externalExecution?.recoveryKey === key)
+  const active = earlier.find(a => a.status !== 'error' && a.status !== 'cancelled')
+  const checkCancellation = !started && !active && earlier.length > 0
+  const history = useQuery({
+    queryKey: ['elylock-history', embedded, key, earlier],
+    queryFn: () => previousLock(earlier, key, recoveryStatus),
+    enabled: checkCancellation, retry: 1,
+  })
+  const prior = selected ? matches.find(a => a.actionId === selected) : active ?? history.data
+  if ((!started && !activity.updatedAt && activity.error) || (checkCancellation && history.isError))
+    return <p role="alert">Could not check your previous funding. Please wait before paying.</p>
+  if ((!started && !activity.updatedAt) || (checkCancellation && history.isPending))
+    return <p role="status">Checking previous funding…</p>
   if (prior && !started) {
     try {
       const saved = originalOrder(prior.externalExecution!, owner)
@@ -147,7 +165,7 @@ function Actions(props: Checkout) {
       <button className="w-full text-ink-3" onClick={onClose}>Back to lock</button>
     </div>
   )
-  return <Payment {...props} order={order} original={prior} onStart={() => setStarted(true)} />
+  return <Payment {...props} order={order} cancelled={checkCancellation} onStart={() => setStarted(true)} />
 }
 
 function Networks({ chain, choose }: { chain?: number; choose?: (id: number) => void }) {
@@ -171,8 +189,8 @@ async function availableUsdc() {
   return pool ? BigInt(pool.chainTokenBalance) : 0n
 }
 
-function Payment({ order, original, embedded, owner, onStart, onProof, onBusy, onClose, addToken }:
-  Checkout & { order: LockOrder; original?: AcceptedActionStatus; onStart?: () => void }) {
+function Payment({ order, original, cancelled, embedded, owner, onStart, onProof, onBusy, onClose, addToken }:
+  Checkout & { order: LockOrder; original?: AcceptedActionStatus; cancelled?: boolean; onStart?: () => void }) {
   const reader = usePublicClient({ chainId: elysium.id })!
   const { connector } = useAccount()
   const [chain, setChain] = useState(0)
@@ -221,8 +239,9 @@ function Payment({ order, original, embedded, owner, onStart, onProof, onBusy, o
         required > 0n ? availableUsdc() : 0n, relayerService.getWalletActions(embedded), assertWallet(),
       ])
       if (available < required) throw Error('There is not enough USDC available on Elysium for this route.')
-      if (recent.some(a => a.externalExecution?.recoveryKey === key)) throw Error('Check your original lock in Resume funding.')
+      if (await previousLock(recent, key, recoveryStatus)) throw Error('Check your original lock in Resume funding.')
     },
+    onSubmit: onStart,
     onSuccess: proof,
   })
   const { assets, fees, quote, status } = flow
@@ -237,12 +256,13 @@ function Payment({ order, original, embedded, owner, onStart, onProof, onBusy, o
   })
   const busy = status.isExecuting || status.finalizing || checking
   useEffect(() => { onBusy(busy) }, [onBusy, busy])
+  useEffect(() => () => onBusy(false), [onBusy])
   const active = original ?? status.activity.actions.find(a => a.externalExecution?.recoveryKey === key && same(a.user, embedded))
   const execution = active?.externalExecution
   const approval = execution?.calls[0]?.status
   const approved = approval === 'confirmed'
   const delivered = approved || approval === 'prepared' || approval === 'submitted'
-  const pending = status.pending || status.submissionStatus === 'unknown' || status.canResumeExternalAction
+  const pending = status.pending || status.submissionStatus === 'unknown' || status.canResumeExternalAction || status.sourceFundingStopped
   const problem = status.error || status.recoveryError || failure
 
   // Never submit a new payment from recovery. Ask the SDK to reconcile the original nonces only.
@@ -304,7 +324,7 @@ function Payment({ order, original, embedded, owner, onStart, onProof, onBusy, o
       {delivered && <p className="text-mint">✓ {units(order.amount)} received on Elysium</p>}
       {details}
       <p role="status">{failed ? 'This lock could not be verified. Check the original transaction and Elysium balance before continuing.' :
-        status.statusMsg || 'Checking the original funding and lock transactions…'}</p>
+        status.sourceFundingNotice || status.statusMsg || 'Checking the original funding and lock transactions…'}</p>
       {execution?.calls.map((call, i) => <Row key={i} name={i ? 'ElyLock' : 'USDC approval'}
         value={call.status === 'unsubmitted' ? 'Waiting' : call.status === 'prepared' ? 'Confirm in wallet' : call.status} />)}
       {problem && <p className="text-ember" role="alert">{problem}</p>}
@@ -325,6 +345,7 @@ function Payment({ order, original, embedded, owner, onStart, onProof, onBusy, o
     return (
       <div className="space-y-4">
         <h3 className="text-xl font-semibold text-ink">Fund your lock</h3>
+        {cancelled && <p>The previous route was cancelled. Check your Spice Flow wallet for funds before paying again.</p>}
         <p>Choose a network and token to receive {units(order.amount)} on Elysium.</p>
         <Row name="Funding network" value={ids.length + ' networks'} />
         <Networks chain={chain} choose={id => { setChain(id); setSearch('') }} />
@@ -357,12 +378,12 @@ function Payment({ order, original, embedded, owner, onStart, onProof, onBusy, o
   let costError = quoteError
   if (quoteError && /parent posting/i.test(quoteError))
     costError = 'Spice Flow cannot quote Elysium network fees right now. Come back later for a fresh quote.'
-  if (quoteError && /no exact-output venue supports chain 99901/i.test(quoteError))
+  if (fees.externalGasUnavailable || (quoteError && /no exact-output venue supports chain 99901/i.test(quoteError)))
     costError = `Spice Flow cannot buy gas on Elysium. Keep ${formatEther(order.fee)} HYPE plus gas in your connected wallet and review funding again.`
   const error = problem || costError || (required > 0n && liquidity.isError ? 'Cannot verify Elysium liquidity.' :
     liquidity.data !== undefined && liquidity.data < required ? 'Not enough USDC available on this route.' :
     flow.amount.isInsufficientBalance ? 'Not enough ' + source.symbol + ' for funding and fees.' : null)
-  const ready = !error && fees.ready && preview && sourceSpendCap !== undefined && sourceSpendCap > 0n
+  const ready = !error && fees.ready && preview && reserve && sourceSpendCap !== undefined && sourceSpendCap > 0n
     && fees.destinationAmount === order.amount && (required === 0n || liquidity.data !== undefined)
   const gasSource = reserve?.fundingSource
   return (
@@ -382,7 +403,8 @@ function Payment({ order, original, embedded, owner, onStart, onProof, onBusy, o
       {ready && <>
         <Row name="Network and bridge costs included" value={units(preview.gasFee + (preview.bridgeFee ?? 0n) - (reserve?.feeAmount ?? 0n), preview)} />
         <Row name="Spicenet fee included" value={units(preview.spicenetFee, preview)} />
-        {reserve && reserve.nativeAmount > 0n && <>
+        <Row name="HYPE gas reserve per transaction" value={formatEther(reserve.transactionGas) + ' HYPE'} />
+        {reserve.nativeAmount > 0n && <>
           <Row name="HYPE delivered for gas" value={formatEther(reserve.nativeAmount)} />
           <Row name={gasSource ? 'Extra gas spend from Spice Flow' : 'Gas purchase included'}
             value={gasSource ? units(gasSource.amount, gasSource.asset) + ' on ' + network(gasSource.asset.chainId) : units(reserve.feeAmount, preview)} />
@@ -398,11 +420,15 @@ function Payment({ order, original, embedded, owner, onStart, onProof, onBusy, o
         </div>
       </details>
       {details}
-      <p className="text-xs leading-5">{source.location === 'external' && <>Fund your Spice Flow wallet ({shortAddr(embedded)}). Source gas is separate. </>}
-        Sign the intent (1% max slippage). After delivery, approve {units(order.amount)} and confirm your lock with ElyLock ({shortAddr(locker)}).</p>
+      <p className="text-xs leading-5">
+        Sign the intent (1% max slippage). {source.location === 'external' && <>Confirm funding to your Spice Flow wallet ({shortAddr(embedded)}). Source gas is separate. </>}
+        {quote.sourceExactOutputSwap && quote.sourceExactOutputSwap.venue !== 'mapped-transfer' &&
+          <>Unused swap funds stay in your Spice Flow wallet{source.isNative && source.symbol === 'ETH' ? ' as WETH' : ''}. </>}
+        After delivery, approve {units(order.amount)} and confirm your lock with ElyLock ({shortAddr(locker)}).
+      </p>
       {error ? <p role="alert" className="text-ember">{error}</p> : !ready && <p role="status">Checking route and costs…</p>}
       <button className="btn-primary w-full" disabled={!ready || !flow.canExecute}
-        onClick={() => { onStart?.(); void flow.submitPay() }}>Continue to wallet →</button>
+        onClick={() => void flow.submitPay()}>Continue to wallet →</button>
       <button className="w-full text-ink-3" onClick={() => setSource(null)}>Change funding token</button>
     </div>
   )

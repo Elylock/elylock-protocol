@@ -22,6 +22,21 @@ export function recoveryKey(o: LockOrder) {
   ))
 }
 
+// A cancelled remainder can follow a paid source step. Only discard untouched attempts.
+export async function previousLock(actions: AcceptedActionStatus[], key: string, recovery: (id: string) => Promise<string>) {
+  for (const action of actions) {
+    const execution = action.externalExecution
+    if (!execution || execution.recoveryKey !== key) continue
+    const steps = action.intents[0]?.steps
+    if (!['error', 'cancelled'].includes(action.status) || action.intents.length !== 1 || !steps?.length
+      || steps.some(s => s.transactionHash !== null || !['created', 'error'].includes(s.status))
+      || execution.status !== 'awaiting-wallet' || execution.calls.length !== 2
+      || execution.calls.some(c => c.status !== 'unsubmitted' || c.transactionHash !== null || c.nonce !== null)
+      || await recovery(action.actionId) !== 'cancelled') return action
+  }
+  return null
+}
+
 function calls(o: LockOrder) {
   return [
     { to: o.token, value: 0n, data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [locker, o.amount] }) },

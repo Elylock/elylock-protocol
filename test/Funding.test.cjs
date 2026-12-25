@@ -3,9 +3,33 @@ const { ethers, network } = require('hardhat')
 const { setCode, setStorageAt, time } = require('@nomicfoundation/hardhat-network-helpers')
 const { createPublicClient, custom } = require('viem')
 const { ELYLOCK_CONTRACT_ADDRESS: locker, ELYSIUM_CHAIN_ID: chainId } = require('../src/config/constants.ts')
-const { lockCalls, recoveryKey, originalOrder, verifyDelivery, lockId } = require('../src/flow/lock.ts')
+const { lockCalls, recoveryKey, originalOrder, previousLock, verifyDelivery, lockId } = require('../src/flow/lock.ts')
 
 describe('Spice Flow lock handoff', function () {
+  it('only offers a new quote after proven cancellation with no prior execution', async function () {
+    const call = { status: 'unsubmitted', transactionHash: null, nonce: null }
+    const execution = { status: 'awaiting-wallet', recoveryKey: 'same', calls: [call, call] }
+    const step = { status: 'error', transactionHash: null }
+    const cancelled = { actionId: 'stopped', status: 'error', externalExecution: execution, intents: [{ steps: [step] }] }
+    const check = async id => {
+      expect(id).to.equal('stopped')
+      return 'cancelled'
+    }
+    expect(await previousLock([cancelled], 'same', check)).to.equal(null)
+    for (const outcome of ['unresolved', 'completed'])
+      expect(await previousLock([cancelled], 'same', async () => outcome)).to.equal(cancelled)
+    for (const changed of [
+      { status: 'success' },
+      { intents: [{ steps: [{ ...step, status: 'success' }, step] }] },
+      { intents: [{ steps: [{ ...step, transactionHash: ethers.ZeroHash }] }] },
+      { intents: [{ steps: [{ ...step, status: 'executing' }] }] },
+      { externalExecution: { ...execution, calls: [{ ...call, status: 'prepared' }, call] } },
+    ]) {
+      const held = { ...cancelled, ...changed, actionId: 'held' }
+      expect(await previousLock([cancelled, held], 'same', check)).to.equal(held)
+    }
+  })
+
   it('verifies delivery, executes the two reviewed calls as the owner and verifies proof locally', async function () {
     expect(network.name).to.equal('hardhat')
     const [router, alice, feeRecipient] = await ethers.getSigners()
@@ -54,7 +78,8 @@ describe('Spice Flow lock handoff', function () {
     for (const change of [{ status: 'reverted' }, { logs: [] }, { from: router.address }, { to: token.target },
       { logs: locked.logs.map(l => ({ ...l, address: token.target })) }, { logs: [...locked.logs, ...locked.logs] }])
       expect(() => lockId(order, locked.transactionHash, { ...locked, ...change })).to.throw()
-    expect(() => lockId({ ...order, amount: 1n }, locked.transactionHash, locked)).to.throw()
+    for (const change of [{ owner: router.address }, { token: locker }, { amount: 1n }, { label: 'Other' }, { unlockTime: 1n }])
+      expect(() => lockId({ ...order, ...change }, locked.transactionHash, locked)).to.throw()
     expect(() => lockId(order, approval.transactionHash, locked)).to.throw()
   })
 })
