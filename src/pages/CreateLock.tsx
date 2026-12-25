@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { formatEther, formatUnits, isAddress } from 'viem'
 import { useAccount, useBalance } from 'wagmi'
@@ -16,6 +17,9 @@ import { NetworkPill } from '../components/header/HeaderPills'
 import { useHypePrice } from '../hooks/useHeaderData'
 import { formatAmount, formatPct, nowSec, safeParseUnits } from '../lib/format'
 import { setMeta } from '../lib/meta'
+import type { LockOrder } from '../flow/lock'
+
+const Funding = lazy(() => import('../flow/Funding'))
 
 type Mode = 'LOCK' | 'BURN'
 
@@ -79,6 +83,12 @@ export default function CreateLock() {
   const { data: hypeUsd } = useHypePrice()
   const desktop = useIsDesktop()
   const [sheet, setSheet] = useState(false)
+  const [funding, setFunding] = useState<{ owner: `0x${string}`; order?: LockOrder }>()
+  const [fundingBusy, setFundingBusy] = useState(false)
+  const closeFunding = useCallback(() => setFunding(undefined), [])
+  const showProof = useCallback((id: bigint, hash: string) => {
+    nav(`/proof/${id}?new=1&kind=lock&tx=${hash}`)
+  }, [nav])
 
   const amount = info ? safeParseUnits(amountStr, info.decimals) : null
   const unlockTime = mode === 'LOCK' ? (day ? dayToUnix(day) : null) : nowSec() + 86400
@@ -98,8 +108,21 @@ export default function CreateLock() {
   const needsApproval = !!info && amount !== null && amount > 0n && (info.allowance ?? 0n) < amount
   const ready = isConnected && !wrongChain && isContractDeployed && problems.length === 0
 
+  const canFund = mode === 'LOCK' && isContractDeployed && address && info && fee !== undefined
+    && amount !== null && amount > 0n && unlockTime && problems.every(p => p === 'balance' || p === 'fee')
+  const openFunding = (resume = false) => {
+    if (!address || tx.busy) return
+    setSheet(false)
+    if (resume) setFunding({ owner: address })
+    else if (canFund && amount && unlockTime && fee !== undefined) {
+      setFunding({ owner: address, order: {
+        owner: address, token: token as `0x${string}`, amount, unlockTime: BigInt(unlockTime), label: label.trim(), fee,
+      } })
+    }
+  }
+
   const onApprove = async () => {
-    if (!info || amount === null) return
+    if (funding || !info || amount === null) return
     setStage('approve')
     try {
       await tx.approve(token as `0x${string}`, amount)
@@ -113,7 +136,7 @@ export default function CreateLock() {
 
   /** LOCK: lock() → proof. BURN: only ever called from the confirmation dialog. */
   const runLockFlow = async () => {
-    if (!info || amount === null || unlockTime === null) return
+    if (funding || !info || amount === null || unlockTime === null) return
     try {
       setStage('lock')
       const { id, hash: lockHash } = await tx.lock(token as `0x${string}`, amount, BigInt(unlockTime), label.trim())
@@ -179,7 +202,7 @@ export default function CreateLock() {
                 k={`${mode === 'LOCK' ? 'Lock' : 'Burn'} fee`}
                 v={!isContractDeployed ? '—' : fee === undefined ? 'loading…' : fee === 0n ? 'Free (0 HYPE)' : `${formatEther(fee)} HYPE`}
               />
-              <Row k="Estimated gas" v="minimal" />
+              <Row k="Network gas" v="Paid in HYPE" />
               {mode === 'BURN' && <Row k="Transactions" v="approve → lock → burn" />}
               {hype && (
                 <Row
@@ -195,6 +218,10 @@ export default function CreateLock() {
                 <ConnectButton size="lg" />
                 <span className="text-xs text-ink-3">Connect a wallet on Elysium to continue.</span>
               </div>
+            ) : canFund && problems.includes('balance') ? (
+              <button className="btn-primary w-full py-3.5" onClick={() => openFunding()} disabled={tx.busy}>
+                Fund from another chain →
+              </button>
             ) : wrongChain ? (
               <div className="flex justify-center">
                 <ConnectButton size="lg" />
@@ -228,6 +255,14 @@ export default function CreateLock() {
               </button>
             )}
 
+            {mode === 'LOCK' && isConnected && isContractDeployed && (
+              <div className="flex flex-col items-center gap-2 text-sm text-cyan">
+                {canFund && !problems.includes('balance') && (
+                  <button onClick={() => openFunding()} disabled={tx.busy}>Fund from another chain →</button>
+                )}
+                <button className="text-xs text-ink-3 hover:text-cyan" onClick={() => openFunding(true)} disabled={tx.busy}>Resume funding</button>
+              </div>
+            )}
             {isConnected && !wrongChain && isContractDeployed && info && problems.includes('fee') && fee !== undefined && (
               <p className="text-center text-sm text-ember">You need at least {formatEther(fee)} HYPE for the fee.</p>
             )}
@@ -395,7 +430,7 @@ export default function CreateLock() {
             <div className="mt-2 text-sm">
               {info && amount !== null && amount > 0n ? (
                 problems.includes('balance') ? (
-                  <span className="text-ember">Exceeds your balance.</span>
+                  <span className="text-ember">{mode === 'LOCK' ? 'Fund from another chain to cover this amount.' : 'Exceeds your balance.'}</span>
                 ) : (
                   <span className="text-ink-2">
                     {formatAmount(amount, info.decimals)} <span className="text-cyan">{sym}</span>
@@ -475,14 +510,32 @@ export default function CreateLock() {
                 <button className="btn-primary px-5" onClick={() => setSheet(true)}>Review</button>
               </div>
             </div>
-            <Modal open={sheet} onClose={() => !tx.busy && setSheet(false)} title="Lock summary" locked={tx.busy}>
+            {createPortal(<Modal open={sheet} onClose={() => !tx.busy && setSheet(false)} title="Lock summary" locked={tx.busy}>
               <div className="max-h-[70vh] space-y-4 overflow-y-auto">
                 {summary}
                 {actionBlock}
               </div>
-            </Modal>
+            </Modal>, document.body)}
           </>
         )}
+
+        {createPortal(<Modal open={!!funding} onClose={closeFunding} title="Spice Flow" locked={fundingBusy}>
+          <div className="absolute right-6 top-6 flex items-center gap-3">
+            <img width="26" height="26" src="/spicenet.svg" alt="" />
+            {!fundingBusy && <button aria-label="Close funding" className="text-xl text-ink-3" onClick={closeFunding}>×</button>}
+          </div>
+          {funding && (
+            <div className="max-h-[72dvh] overflow-y-auto text-sm text-ink-2">
+              {address?.toLowerCase() !== funding.owner.toLowerCase() ? (
+                <p role="alert">Reconnect the original wallet to check funding. No payment will be retried automatically.</p>
+              ) : (
+                <Suspense fallback={<p role="status">Loading Spice Flow…</p>}>
+                  <Funding {...funding} onClose={closeFunding} onBusy={setFundingBusy} onProof={showProof} />
+                </Suspense>
+              )}
+            </div>
+          )}
+        </Modal>, document.body)}
 
         <Modal open={burnDialog} onClose={() => setBurnDialog(false)} title="Burn tokens forever?" tone="danger">
           <div className="space-y-4 text-sm">

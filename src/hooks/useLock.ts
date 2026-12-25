@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
-import { BaseError, ContractFunctionRevertedError, UserRejectedRequestError, erc20Abi, parseEventLogs, type Hash } from 'viem'
-import { useConfig, useWriteContract } from 'wagmi'
-import { readContract, waitForTransactionReceipt } from 'wagmi/actions'
+import { BaseError, ContractFunctionRevertedError, UserRejectedRequestError, erc20Abi, isAddressEqual, parseEventLogs, type Hash } from 'viem'
+import { useAccount, useConfig, useWriteContract } from 'wagmi'
+import { getAccount, readContract, waitForTransactionReceipt } from 'wagmi/actions'
 import { elysium } from '../config/chain'
 import { ELYLOCK_ABI, ELYLOCK_CONTRACT_ADDRESS } from '../contract/config'
 
@@ -33,6 +33,7 @@ export function readableError(e: unknown): string {
  */
 export function useLock() {
   const config = useConfig()
+  const { address } = useAccount()
   const { writeContractAsync } = useWriteContract()
   const [phase, setPhase] = useState<TxPhase>('idle')
   const [txHash, setTxHash] = useState<Hash>()
@@ -59,10 +60,18 @@ export function useLock() {
     [config],
   )
 
+  const lockOwner = useCallback(() => {
+    const current = getAccount(config).address
+    if (!address || !current || !isAddressEqual(current, address))
+      throw new Error('Wallet changed. Review the lock with the original wallet.')
+    return address
+  }, [config, address])
+
   const approve = useCallback(
     (token: `0x${string}`, amount: bigint) =>
       run(() =>
         writeContractAsync({
+          account: lockOwner(),
           address: token,
           abi: erc20Abi,
           functionName: 'approve',
@@ -70,7 +79,7 @@ export function useLock() {
           chainId: elysium.id,
         }),
       ),
-    [run, writeContractAsync],
+    [run, writeContractAsync, lockOwner],
   )
 
   /**
@@ -89,6 +98,7 @@ export function useLock() {
             chainId: elysium.id,
           })
           return writeContractAsync({
+            account: lockOwner(),
             address: ELYLOCK_CONTRACT_ADDRESS,
             abi: ELYLOCK_ABI,
             functionName: 'lock',
@@ -98,12 +108,17 @@ export function useLock() {
           })
         },
         (receipt) => {
-          const [ev] = parseEventLogs({ abi: ELYLOCK_ABI, eventName: 'LockCreated', logs: receipt.logs })
-          if (!ev) throw new Error('Lock confirmed but LockCreated event not found.')
+          const events = parseEventLogs({ abi: ELYLOCK_ABI, eventName: 'LockCreated', logs: receipt.logs })
+            .filter(e => isAddressEqual(e.address, ELYLOCK_CONTRACT_ADDRESS))
+          const [ev] = events
+          // Direct locks allow fee-on-transfer tokens. The contract records the amount it actually received.
+          if (events.length !== 1 || !address || !isAddressEqual(ev.args.owner, address) || !isAddressEqual(ev.args.token, token)
+            || ev.args.unlockTime !== unlockTime || ev.args.label !== label)
+            throw new Error('Lock confirmed but no matching ElyLock event was found.')
           return { id: ev.args.lockId as bigint, hash: receipt.transactionHash }
         },
       ),
-    [run, writeContractAsync, config],
+    [run, writeContractAsync, config, address, lockOwner],
   )
 
   /** extendLock(lockId, newUnlockTime): lock owner only, strictly later than the current unlockTime. */
